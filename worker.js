@@ -1,3 +1,4 @@
+import { setupPage } from "./access-setup.js";
 import schema from "./schema.sql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 let keys;
@@ -27,6 +28,8 @@ async function handle(r, e) {
   let email = "local";
   if (!local) {
     const issuer = "https://" + e.TEAM + ".cloudflareaccess.com";
+    if ((!e.TEAM || !e.AUD) && u.pathname === "/" && r.method === "GET")
+      return setupPage(r);
     check(e.TEAM && e.AUD, "נדרשת הגדרת גישה", 403);
     try {
       keys ??= createRemoteJWKSet(new URL(issuer + "/cdn-cgi/access/certs"));

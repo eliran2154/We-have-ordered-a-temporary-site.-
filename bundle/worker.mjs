@@ -1,6 +1,3 @@
-// schema.sql
-var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT UNIQUE);\nCREATE UNIQUE INDEX IF NOT EXISTS customer_code ON customers(code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
-
 // node_modules/jose/dist/webapi/lib/buffer_utils.js
 var encoder = new TextEncoder();
 var decoder = new TextDecoder();
@@ -738,6 +735,74 @@ function createRemoteJWKSet(url, options) {
   });
 }
 
+// node_modules/jose/dist/webapi/util/decode_jwt.js
+function decodeJwt(jwt) {
+  if (typeof jwt != "string")
+    throw new JWTInvalid("JWTs must use Compact JWS serialization, JWT must be a string");
+  const { 1: encodedPayload, length } = jwt.split(".");
+  if (length === 5)
+    throw new JWTInvalid("Only JWTs using Compact JWS serialization can be decoded");
+  if (length !== 3)
+    throw new JWTInvalid("Invalid JWT");
+  if (!encodedPayload)
+    throw new JWTInvalid("JWTs must contain a payload");
+  let claimsSetBytes;
+  try {
+    claimsSetBytes = decode(encodedPayload);
+  } catch (cause) {
+    throw new JWTInvalid("Failed to base64url decode the payload", { cause });
+  }
+  let claimsSet;
+  try {
+    claimsSet = JSON.parse(strictDecoder.decode(claimsSetBytes));
+  } catch (cause) {
+    throw new JWTInvalid("Failed to parse the decoded payload as JSON", { cause });
+  }
+  if (!isObject(claimsSet))
+    throw new JWTInvalid("Invalid JWT Claims Set");
+  return claimsSet;
+}
+
+// access-setup.js
+function hints(assertion) {
+  if (!assertion) return null;
+  try {
+    const { iss, aud } = decodeJwt(assertion);
+    const team = typeof iss === "string" && /^https:\/\/([a-z0-9-]{1,63})\.cloudflareaccess\.com\/?$/.exec(iss)?.[1];
+    const audience = Array.isArray(aud) && aud.length === 1 ? aud[0] : aud;
+    if (team && typeof audience === "string" && /^[a-f0-9]{64}$/i.test(audience))
+      return { team, audience };
+  } catch {
+  }
+  return null;
+}
+function setupPage(request) {
+  const values = hints(request.headers.get("Cf-Access-Jwt-Assertion"));
+  const content = values ? `
+  <p>\u05D4\u05E2\u05E8\u05DB\u05D9\u05DD \u05D4\u05D1\u05D0\u05D9\u05DD \u05D4\u05EA\u05E7\u05D1\u05DC\u05D5 \u05D1\u05D1\u05E7\u05E9\u05D4 \u05D4\u05E0\u05D5\u05DB\u05D7\u05D9\u05EA \u05D5\u05D8\u05E8\u05DD \u05D0\u05D5\u05DE\u05EA\u05D5. \u05D9\u05E9 \u05DC\u05D1\u05D3\u05D5\u05E7 \u05E9\u05D4\u05DD \u05E9\u05D9\u05D9\u05DB\u05D9\u05DD \u05DC\u05D9\u05D9\u05E9\u05D5\u05DD \u05E9\u05DC\u05DB\u05DD \u05D1\u05BECloudflare Access \u05DC\u05E4\u05E0\u05D9 \u05D4\u05E9\u05DE\u05D9\u05E8\u05D4.</p>
+  <label>TEAM<input readonly dir="ltr" value="${values.team}"></label>
+  <label>AUD<textarea readonly dir="ltr" rows="4">${values.audience}</textarea></label>
+  <p>\u05DC\u05D4\u05E2\u05EA\u05E7\u05D4, \u05DC\u05D7\u05E6\u05D5 \u05DC\u05D7\u05D9\u05E6\u05D4 \u05D0\u05E8\u05D5\u05DB\u05D4 \u05E2\u05DC \u05D4\u05E2\u05E8\u05DA \u05D5\u05D1\u05D7\u05E8\u05D5 \u05D4\u05DB\u05D5\u05DC.</p>
+  <p>\u05D1\u05BECloudflare \u05E4\u05EA\u05D7\u05D5 \u05D0\u05EA roy-delivery \u05D5\u05D1\u05D7\u05E8\u05D5 Settings \u2190 Runtime variables and secrets \u2190 Production. \u05D4\u05D5\u05E1\u05D9\u05E4\u05D5 \u05D0\u05EA \u05E9\u05E0\u05D9 \u05D4\u05DE\u05E9\u05EA\u05E0\u05D9\u05DD \u05DB\u05D8\u05E7\u05E1\u05D8 \u05D5\u05E9\u05DE\u05E8\u05D5 \u05D1\u05D0\u05DE\u05E6\u05E2\u05D5\u05EA Deploy.</p>` : `<p>\u05DC\u05D0 \u05E0\u05DE\u05E6\u05D0\u05D5 \u05E4\u05E8\u05D8\u05D9 \u05D4\u05D6\u05D3\u05D4\u05D5\u05EA \u05DE\u05EA\u05D0\u05D9\u05DE\u05D9\u05DD. \u05D1\u05D3\u05E7\u05D5 \u05E9\u05D4\u05D2\u05E0\u05EA Access \u05DE\u05D5\u05E4\u05E2\u05DC\u05EA \u05E2\u05D1\u05D5\u05E8 All traffic \u05D5\u05E4\u05EA\u05D7\u05D5 \u05D0\u05EA \u05D4\u05D0\u05EA\u05E8 \u05D1\u05D7\u05DC\u05D5\u05DF \u05E4\u05E8\u05D8\u05D9 \u05DB\u05D3\u05D9 \u05DC\u05D4\u05EA\u05D7\u05D1\u05E8 \u05DE\u05D7\u05D3\u05E9.</p>`;
+  return new Response(
+    `<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>\u05D4\u05D2\u05D3\u05E8\u05EA \u05D2\u05D9\u05E9\u05D4</title><style>body{background:#f6f6f6;color:#222;font:17px/1.55 Arial;margin:0 auto;max-width:490px;padding:18px}main{background:white;border-radius:16px;border-top:5px solid #ff751f;padding:20px}h1{font-size:24px;margin:0}label{display:block;font-weight:bold;margin-top:12px}input,textarea{display:block;box-sizing:border-box;width:100%;font:16px/1.5 monospace;padding:10px;border:1px solid #ccc;border-radius:8px;overflow-wrap:anywhere}</style>
+  <main><h1>\u05D4\u05E9\u05DC\u05DE\u05EA \u05D4\u05D2\u05D3\u05E8\u05EA \u05D4\u05D2\u05D9\u05E9\u05D4</h1>${content}</main></html>`,
+    {
+      status: 403,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "Cache-Control": "private, no-store"
+      }
+    }
+  );
+}
+
+// schema.sql
+var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT UNIQUE);\nCREATE UNIQUE INDEX IF NOT EXISTS customer_code ON customers(code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
+
 // worker.js
 var keys;
 var agents = ["\u05D1\u05E8\u05E7", "\u05E8\u05D5\u05E2\u05D9", "\u05E8\u05D5\u05EA\u05D9"];
@@ -755,6 +820,8 @@ async function handle(r, e) {
   let email = "local";
   if (!local) {
     const issuer = "https://" + e.TEAM + ".cloudflareaccess.com";
+    if ((!e.TEAM || !e.AUD) && u.pathname === "/" && r.method === "GET")
+      return setupPage(r);
     check(e.TEAM && e.AUD, "\u05E0\u05D3\u05E8\u05E9\u05EA \u05D4\u05D2\u05D3\u05E8\u05EA \u05D2\u05D9\u05E9\u05D4", 403);
     try {
       keys ??= createRemoteJWKSet(new URL(issuer + "/cdn-cgi/access/certs"));
