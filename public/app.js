@@ -735,9 +735,11 @@ window.ononline = window.onoffline = connection;
 try {
   info = await api("info");
   connection();
-  $("#trial").textContent = info.test
-    ? "סביבת ניסיון"
-    : "רועי שיווק אריזות בע״מ";
+  $("#trial").textContent = info.direct
+    ? "ניסיון פומבי · אין להזין מידע אמיתי"
+    : info.test
+      ? "סביבת ניסיון"
+      : "רועי שיווק אריזות בע״מ";
   home();
 } catch {
   app.textContent = "אין גישה למערכת. בדקו את החיבור וההרשאות.";

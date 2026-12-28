@@ -1,4 +1,5 @@
 import { setupPage } from "./access-setup.js";
+import demo from "./demo.sql";
 import schema from "./schema.sql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 let keys;
@@ -25,8 +26,9 @@ async function handle(r, e) {
     q = u.searchParams,
     local =
       e.LOCAL === "yes" && ["localhost", "127.0.0.1"].includes(u.hostname);
-  let email = "local";
-  if (!local) {
+  const direct = !local && e.MODE === "test" && e.DIRECT_ENTRY === "yes";
+  let email = local ? "local" : null;
+  if (!local && !direct) {
     const issuer = "https://" + e.TEAM + ".cloudflareaccess.com";
     if ((!e.TEAM || !e.AUD) && u.pathname === "/" && r.method === "GET")
       return setupPage(r);
@@ -47,11 +49,12 @@ async function handle(r, e) {
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(r);
   const admin =
     local ||
-    (e.ADMINS || "")
-      .toLowerCase()
-      .split(",")
-      .map((x) => x.trim())
-      .includes(email);
+    (!!email &&
+      (e.ADMINS || "")
+        .toLowerCase()
+        .split(",")
+        .map((x) => x.trim())
+        .includes(email));
   const test = local || e.MODE !== "live";
   const write = r.method === "POST";
   check(
@@ -70,13 +73,13 @@ async function handle(r, e) {
   if (!write) {
     switch (path) {
       case "info":
-        // Initialize an empty D1 binding only after the Access check above.
+        // Initialize an empty D1 binding when the first client opens the site.
         if (
           !(await first(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='orders'",
           ))
         ) {
-          const statements = schema
+          const statements = (direct ? schema + "\n" + demo : schema)
             .split(";")
             .map((sql) => sql.trim())
             .filter(Boolean);
@@ -84,6 +87,7 @@ async function handle(r, e) {
         }
         return {
           admin,
+          direct,
           test,
           local,
           last: (await first("SELECT max(num) n FROM orders")).n || 0,
@@ -348,6 +352,7 @@ export default {
       const result = await handle(r, e);
       if (result instanceof Response) {
         const response = new Response(result.body, result);
+        response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
         response.headers.set("X-Content-Type-Options", "nosniff");
         response.headers.set("X-Frame-Options", "SAMEORIGIN");
         response.headers.set("Cache-Control", "private, no-store");

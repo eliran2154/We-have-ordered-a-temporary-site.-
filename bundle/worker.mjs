@@ -800,6 +800,9 @@ function setupPage(request) {
   );
 }
 
+// demo.sql
+var demo_default = "INSERT OR IGNORE INTO products VALUES\n('9030AB','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DE\u05D2\u05E9 \u05E6\u05DC\u05E2\u05D5\u05EA \u05E9\u05D7\u05D5\u05E8','','','\u05E7\u05E8\u05D8\u05D5\u05DF',''),\n('100090','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DB\u05E4\u05E4\u05D5\u05EA \u05E0\u05D9\u05D8\u05E8\u05D9\u05DC','','','\u05D1\u05D5\u05D3\u05D3',''),\n('3840AB','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DB\u05D5\u05E1\u05D5\u05EA \u05E4\u05DC\u05E1\u05D8\u05D9\u05E7','','','\u05E7\u05E8\u05D8\u05D5\u05DF','');\n";
+
 // schema.sql
 var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT UNIQUE);\nCREATE UNIQUE INDEX IF NOT EXISTS customer_code ON customers(code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
 
@@ -817,8 +820,9 @@ var product = "INSERT INTO products(sku,name,barcode,category,unit,pack) VALUES(
 var cols = "num,id,agent,created,day,data,entered,canceled,pdf IS NOT NULL AS ready";
 async function handle(r, e) {
   const u = new URL(r.url), path = u.pathname.slice(5), q = u.searchParams, local = e.LOCAL === "yes" && ["localhost", "127.0.0.1"].includes(u.hostname);
-  let email = "local";
-  if (!local) {
+  const direct = !local && e.MODE === "test" && e.DIRECT_ENTRY === "yes";
+  let email = local ? "local" : null;
+  if (!local && !direct) {
     const issuer = "https://" + e.TEAM + ".cloudflareaccess.com";
     if ((!e.TEAM || !e.AUD) && u.pathname === "/" && r.method === "GET")
       return setupPage(r);
@@ -835,7 +839,7 @@ async function handle(r, e) {
     }
   }
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(r);
-  const admin = local || (e.ADMINS || "").toLowerCase().split(",").map((x) => x.trim()).includes(email);
+  const admin = local || !!email && (e.ADMINS || "").toLowerCase().split(",").map((x) => x.trim()).includes(email);
   const test = local || e.MODE !== "live";
   const write = r.method === "POST";
   check(
@@ -854,11 +858,12 @@ async function handle(r, e) {
         if (!await first(
           "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='orders'"
         )) {
-          const statements = schema_default.split(";").map((sql) => sql.trim()).filter(Boolean);
+          const statements = (direct ? schema_default + "\n" + demo_default : schema_default).split(";").map((sql) => sql.trim()).filter(Boolean);
           await e.DB.batch(statements.map((sql) => stmt(sql)));
         }
         return {
           admin,
+          direct,
           test,
           local,
           last: (await first("SELECT max(num) n FROM orders")).n || 0
@@ -1085,6 +1090,7 @@ var worker_default = {
       const result = await handle(r, e);
       if (result instanceof Response) {
         const response = new Response(result.body, result);
+        response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
         response.headers.set("X-Content-Type-Options", "nosniff");
         response.headers.set("X-Frame-Options", "SAMEORIGIN");
         response.headers.set("Cache-Control", "private, no-store");
