@@ -6,10 +6,10 @@
     "dev": "wrangler dev --local --var LOCAL:yes",
     "init": "wrangler d1 execute roy --local --file=schema.sql",
     "test": "node test.mjs",
-    "postinstall": "sh vendor.sh",
     "demo": "wrangler d1 execute roy --local --file=demo.sql",
     "start": "npm run init && npm run demo && npm run dev",
-    "bundle": "sh vendor.sh && esbuild worker.js --bundle --format=esm --platform=browser --outfile=bundle/worker.mjs"
+    "bundle": "sh vendor.sh && esbuild worker.js --bundle --format=esm --platform=browser --outfile=bundle/worker.mjs",
+    "deploy:test": "node deploy-test.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
