@@ -66,6 +66,7 @@ const ask = async (s) => {
   const config = {
     name,
     main: "worker.js",
+    rules: [{ type: "Text", globs: ["**/*.sql"], fallthrough: true }],
     compatibility_date: "2026-04-01",
     workers_dev: true,
     preview_urls: false,

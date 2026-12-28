@@ -1,3 +1,4 @@
+import schema from "./schema.sql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 let keys;
 const agents = ["ברק", "רועי", "רותי"];
@@ -43,7 +44,8 @@ async function handle(r, e) {
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(r);
   const admin =
     local ||
-    e.ADMINS.toLowerCase()
+    (e.ADMINS || "")
+      .toLowerCase()
       .split(",")
       .map((x) => x.trim())
       .includes(email);
@@ -65,6 +67,18 @@ async function handle(r, e) {
   if (!write) {
     switch (path) {
       case "info":
+        // Initialize an empty D1 binding only after the Access check above.
+        if (
+          !(await first(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='orders'",
+          ))
+        ) {
+          const statements = schema
+            .split(";")
+            .map((sql) => sql.trim())
+            .filter(Boolean);
+          await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
         return {
           admin,
           test,
@@ -186,7 +200,7 @@ async function handle(r, e) {
         items: b.items,
         notes: b.notes,
         test,
-        contact: e.CONTACT,
+        contact: e.CONTACT || "",
       });
       check(data.length < 400000, "ההזמנה גדולה מדי");
       if (path === "draft") {

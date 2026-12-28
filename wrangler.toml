@@ -1,19 +1,20 @@
 name = "roy-delivery"
 main = "worker.js"
 compatibility_date = "2026-04-01"
-workers_dev = false
+workers_dev = true
+keep_vars = true
 preview_urls = false
 [assets]
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
 [vars]
-TEAM = ""
-AUD = ""
-ADMINS = ""
-CONTACT = ""
 MODE = "test"
 [[d1_databases]]
 binding = "DB"
 database_name = "roy"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "dab6932f-9949-4b4f-bebc-c44ffc64710b"
+[[rules]]
+type = "Text"
+globs = ["**/*.sql"]
+fallthrough = true

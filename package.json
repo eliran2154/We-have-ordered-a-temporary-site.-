@@ -8,7 +8,7 @@
     "test": "node test.mjs",
     "demo": "wrangler d1 execute roy --local --file=demo.sql",
     "start": "npm run init && npm run demo && npm run dev",
-    "bundle": "sh vendor.sh && esbuild worker.js --bundle --format=esm --platform=browser --outfile=bundle/worker.mjs",
+    "bundle": "sh vendor.sh && esbuild worker.js --bundle --loader:.sql=text --format=esm --platform=browser --outfile=bundle/worker.mjs",
     "deploy:test": "node deploy-test.mjs"
   },
   "dependencies": {

@@ -1,3 +1,6 @@
+// schema.sql
+var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT UNIQUE);\nCREATE UNIQUE INDEX IF NOT EXISTS customer_code ON customers(code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
+
 // node_modules/jose/dist/webapi/lib/buffer_utils.js
 var encoder = new TextEncoder();
 var decoder = new TextDecoder();
@@ -765,7 +768,7 @@ async function handle(r, e) {
     }
   }
   if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(r);
-  const admin = local || e.ADMINS.toLowerCase().split(",").map((x) => x.trim()).includes(email);
+  const admin = local || (e.ADMINS || "").toLowerCase().split(",").map((x) => x.trim()).includes(email);
   const test = local || e.MODE !== "live";
   const write = r.method === "POST";
   check(
@@ -781,6 +784,12 @@ async function handle(r, e) {
   if (!write) {
     switch (path) {
       case "info":
+        if (!await first(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='orders'"
+        )) {
+          const statements = schema_default.split(";").map((sql) => sql.trim()).filter(Boolean);
+          await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
         return {
           admin,
           test,
@@ -879,7 +888,7 @@ async function handle(r, e) {
         items: b.items,
         notes: b.notes,
         test,
-        contact: e.CONTACT
+        contact: e.CONTACT || ""
       });
       check(data.length < 4e5, "\u05D4\u05D4\u05D6\u05DE\u05E0\u05D4 \u05D2\u05D3\u05D5\u05DC\u05D4 \u05DE\u05D3\u05D9");
       if (path === "draft") {
