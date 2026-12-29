@@ -216,6 +216,7 @@ async function handle(r, e) {
         notes: b.notes,
         test,
         contact: e.CONTACT || "",
+        bank: e.BANK_DETAILS || "",
       });
       check(data.length < 400000, "ההזמנה גדולה מדי");
       if (path === "draft") {

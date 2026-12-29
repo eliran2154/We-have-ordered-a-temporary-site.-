@@ -156,7 +156,7 @@ try {
       assert.equal(sheet.K3.v, "בודד");
     }
   }
-  for (const count of [1, 2, 10, 24, 25]) {
+  for (const count of [1, 2, 10, 14, 15, 24, 25, 28, 29]) {
     const result = await p.evaluate(
       async ({ data, count }) => {
         const { documentFile } = await import("/pdf.js");
@@ -180,12 +180,14 @@ try {
       { data, count },
     );
     console.log(count, result);
-    assert.equal(result[0], count > 24 ? 4 : 2);
+    assert.equal(result[0], 2 * Math.ceil(count / 14));
     assert.equal(result[1].width, 595.28);
     assert(!result[3]);
     assert.deepEqual(
       result[2],
-      count > 24 ? ["מקור", "מקור", "העתק", "העתק"] : ["מקור", "העתק"],
+      ["מקור", "העתק"].flatMap((kind) =>
+        Array(Math.ceil(count / 14)).fill(kind),
+      ),
     );
   }
   await p.evaluate(() => {

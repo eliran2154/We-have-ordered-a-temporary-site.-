@@ -967,7 +967,8 @@ async function handle(r, e) {
         items: b.items,
         notes: b.notes,
         test,
-        contact: e.CONTACT || ""
+        contact: e.CONTACT || "",
+        bank: e.BANK_DETAILS || ""
       });
       check(data.length < 4e5, "\u05D4\u05D4\u05D6\u05DE\u05E0\u05D4 \u05D2\u05D3\u05D5\u05DC\u05D4 \u05DE\u05D3\u05D9");
       if (path === "draft") {

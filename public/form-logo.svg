@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="466" height="150" viewBox="0 0 466 150">
+<defs><path id="star" d="M0-10 3-4 10-3 5 2 6 9 0 6-6 9-5 2-10-3-3-4Z"/></defs>
+<g fill="#f87840">
+<rect x="129" y="3" width="266" height="26"/>
+<use href="#star" x="15" y="22"/><use href="#star" x="45" y="23"/><use href="#star" x="76" y="24"/>
+<path d="M400 61Q410 44 430 46Q460 47 460 82V115Q438 115 438 97V79Q438 62 423 62Z M373 47Q395 44 395 62V99Q395 114 373 115Z M306 47Q316 42 324 57L340 101Q345 97 345 88V65Q345 45 367 46V85Q367 110 340 116L306 123Q304 110 319 106L300 56Q299 50 306 47Z M279 47Q301 45 301 61V69Q301 86 279 87Z"/>
+<path d="M96 60C82 50 97 24 107 29C120 33 120 53 108 60L105 64 104 114Q101 122 96 115L99 65Z M127 62Q114 55 126 33L125 49 130 48 132 31 132 48 136 48 138 32Q147 53 135 62L133 114Q130 121 125 114Z"/>
+<use href="#star" transform="translate(262 117) scale(.42)"/><use href="#star" transform="translate(275 117) scale(.42)"/><use href="#star" transform="translate(288 117) scale(.42)"/>
+</g>
+<g stroke="#272321" stroke-width="2.2" fill="white">
+<path d="M30 48H65Q99 48 93 86Q90 116 61 117V101Q73 98 72 79Q72 65 62 65Q53 65 53 81V125Q53 140 32 141V83Q32 71 41 66Q29 64 30 48Z"/>
+<path d="M147 47Q169 45 169 65V70Q169 87 147 88Z M174 47Q194 46 194 64V83Q194 103 215 103Q234 103 234 84V65Q234 45 255 45V82Q255 117 215 117Q174 117 174 81Z M204 86V64Q204 46 225 45V69Q225 88 204 86Z"/>
+</g>
+<g font-family="Arial,sans-serif" font-weight="bold"><text x="111" y="141" text-anchor="middle" font-size="18">אריזות בע״מ</text><text x="149" y="21" fill="white" font-size="14" letter-spacing="1">www.royshivok.com</text><circle cx="312" cy="16" r="8" fill="white"/><text x="310" y="23" fill="#f87840" font-size="16">f</text><text x="354" y="21" text-anchor="middle" fill="white" font-size="12">רועי שיווק</text></g>
+</svg>
