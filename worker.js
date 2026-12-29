@@ -3,6 +3,7 @@ import demo from "./demo.sql";
 import schema from "./schema.sql";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 let keys;
+const sampleName = "אקונומיקה 4 ליטר טאצ'";
 const agents = ["ברק", "רועי", "רותי"];
 function check(ok, message = "פרטים חסרים או שגויים", status = 400) {
   if (!ok) throw new Response(message, { status });
@@ -84,6 +85,12 @@ async function handle(r, e) {
             .map((sql) => sql.trim())
             .filter(Boolean);
           await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
+        if (direct || local) {
+          await stmt(
+            "INSERT OR IGNORE INTO products (sku,name,barcode,category,unit,pack) VALUES ('',?,'','ניסיון','קרטון','')",
+            sampleName,
+          ).run();
         }
         return {
           admin,
@@ -195,7 +202,8 @@ async function handle(r, e) {
         b.items.every(
           (i) =>
             valid(i.name) &&
-            valid(i.sku) &&
+            (valid(i.sku) ||
+              ((direct || local) && i.sku === "" && i.name === sampleName)) &&
             ["קרטון", "בודד"].includes(i.unit) &&
             Number.isSafeInteger(i.qty) &&
             i.qty > 0 &&

@@ -808,6 +808,7 @@ var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KE
 
 // worker.js
 var keys;
+var sampleName = "\u05D0\u05E7\u05D5\u05E0\u05D5\u05DE\u05D9\u05E7\u05D4 4 \u05DC\u05D9\u05D8\u05E8 \u05D8\u05D0\u05E6'";
 var agents = ["\u05D1\u05E8\u05E7", "\u05E8\u05D5\u05E2\u05D9", "\u05E8\u05D5\u05EA\u05D9"];
 function check(ok, message2 = "\u05E4\u05E8\u05D8\u05D9\u05DD \u05D7\u05E1\u05E8\u05D9\u05DD \u05D0\u05D5 \u05E9\u05D2\u05D5\u05D9\u05D9\u05DD", status = 400) {
   if (!ok) throw new Response(message2, { status });
@@ -860,6 +861,12 @@ async function handle(r, e) {
         )) {
           const statements = (direct ? schema_default + "\n" + demo_default : schema_default).split(";").map((sql) => sql.trim()).filter(Boolean);
           await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
+        if (direct || local) {
+          await stmt(
+            "INSERT OR IGNORE INTO products (sku,name,barcode,category,unit,pack) VALUES ('',?,'','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF','\u05E7\u05E8\u05D8\u05D5\u05DF','')",
+            sampleName
+          ).run();
         }
         return {
           admin,
@@ -952,7 +959,7 @@ async function handle(r, e) {
       );
       check(
         b.items.every(
-          (i) => valid(i.name) && valid(i.sku) && ["\u05E7\u05E8\u05D8\u05D5\u05DF", "\u05D1\u05D5\u05D3\u05D3"].includes(i.unit) && Number.isSafeInteger(i.qty) && i.qty > 0 && i.qty <= 999999
+          (i) => valid(i.name) && (valid(i.sku) || (direct || local) && i.sku === "" && i.name === sampleName) && ["\u05E7\u05E8\u05D8\u05D5\u05DF", "\u05D1\u05D5\u05D3\u05D3"].includes(i.unit) && Number.isSafeInteger(i.qty) && i.qty > 0 && i.qty <= 999999
         )
       );
       const data = JSON.stringify({

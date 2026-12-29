@@ -126,7 +126,7 @@ function controls(p, i, add = false) {
   return `<div class="row controls"><select aria-label="יחידת מידה">${opts(units, p.unit)}</select>${btn("plus", "＋", "", i)}<input aria-label="כמות" class="qty" type="number" min="1" max="999999" value="${esc(p.qty || 1)}">${btn("minus", "−", "", i)}${add ? btn("add", "הוספה", "dark", i) : btn("up", "↑", "", i) + btn("down", "↓", "", i) + btn("remove", "×", "danger", i)}</div>`;
 }
 const productInfo = (p) =>
-  `<b>${esc(p.name)}</b><div class="muted">מק״ט <bdi>${esc(p.sku)}</bdi> ${esc(p.category)} ${p.pack ? " · " + esc(p.pack) + " בקרטון" : ""}</div>`;
+  `<b>${esc(p.name)}</b><div class="muted">${p.sku ? `מק״ט <bdi>${esc(p.sku)}</bdi>` : "ללא מק״ט ·"} ${esc(p.category)} ${p.pack ? " · " + esc(p.pack) + " בקרטון" : ""}</div>`;
 async function lookup(more = false) {
   const id = ++searchId,
     prod = ["edit", "catalog"].includes(screen),
