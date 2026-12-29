@@ -71,6 +71,10 @@ async function handle(r, e) {
     now = Date.now(),
     offset = Math.max(0, Number(q.get("offset")) || 0),
     s = (q.get("q") || "").trim().toLowerCase();
+  const scope = q.get("agent") || "";
+  if (!write && ["customers", "orders", "pdf"].includes(path)) {
+    check(agents.includes(scope) || (admin && !scope), "יש לבחור סוכן", 403);
+  }
   if (!write) {
     switch (path) {
       case "info":
@@ -85,6 +89,34 @@ async function handle(r, e) {
             .map((sql) => sql.trim())
             .filter(Boolean);
           await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
+        // Original customer records had no owner. Preserve IDs and historical snapshots.
+        const migrated = () =>
+          first(
+            "SELECT 1 FROM pragma_table_info('customers') WHERE name='agent'",
+          );
+        if (!(await migrated())) {
+          try {
+            await e.DB.batch([
+              stmt("ALTER TABLE customers RENAME TO customers_legacy"),
+              ...schema
+                .split(";")
+                .slice(0, 2)
+                .map((sql) => stmt(sql.trim())),
+              stmt(`WITH links AS (
+                SELECT json_extract(data,'$.customer.id') AS cid,agent FROM drafts
+                UNION SELECT json_extract(data,'$.customer.id'),agent FROM orders
+              ), owners AS (
+                SELECT cid,min(agent) AS owner FROM links GROUP BY cid HAVING count(*)=1
+              )
+              INSERT INTO customers(id,name,address,phone,code,identity_key,agent)
+              SELECT c.id,c.name,c.address,c.phone,c.code,c.identity_key,coalesce(o.owner,'')
+              FROM customers_legacy c LEFT JOIN owners o ON c.id=o.cid`),
+            ]);
+          } catch (error) {
+            // Another request may have completed the same atomic migration.
+            if (!(await migrated())) throw error;
+          }
         }
         if (direct || local) {
           await stmt(
@@ -101,7 +133,9 @@ async function handle(r, e) {
         };
       case "customers":
         return all(
-          "SELECT * FROM customers WHERE instr(lower(name||' '||phone||' '||code),?) ORDER BY id DESC LIMIT 50 OFFSET ?",
+          "SELECT * FROM customers WHERE (?='' OR agent=?) AND instr(lower(name||' '||phone||' '||code),?) ORDER BY id DESC LIMIT 50 OFFSET ?",
+          scope,
+          scope,
           s,
           offset,
         );
@@ -130,8 +164,10 @@ async function handle(r, e) {
         );
       case "pdf": {
         const rows = await all(
-          "SELECT bytes FROM chunks WHERE upload=(SELECT pdf FROM orders WHERE num=?) ORDER BY part",
+          "SELECT bytes FROM chunks WHERE upload=(SELECT pdf FROM orders WHERE num=? AND (?='' OR agent=?)) ORDER BY part",
           q.get("num"),
+          scope,
+          scope,
         );
         check(rows.length, "טרם נוצר קובץ", 404);
         const bytes = new Uint8Array(
@@ -178,16 +214,23 @@ async function handle(r, e) {
     if (path === "customer") {
       check(customer(b) && b.phone.replace(/\D/g, "").length >= 7);
       const values = [b.name, b.address, b.phone, b.code, identity(b)];
-      return b.id
-        ? first(
-            "UPDATE customers SET name=?,address=?,phone=?,code=?,identity_key=? WHERE id=? RETURNING *",
-            ...values,
-            b.id,
-          )
-        : first(
-            "INSERT INTO customers(name,address,phone,code,identity_key) VALUES(?,?,?,?,?) RETURNING *",
-            ...values,
-          );
+      check(agents.includes(b.agent), "יש לבחור סוכן");
+      if (!b.id)
+        return first(
+          "INSERT INTO customers(name,address,phone,code,identity_key,agent) VALUES(?,?,?,?,?,?) RETURNING *",
+          ...values,
+          b.agent,
+        );
+      const updated = await first(
+        "UPDATE customers SET name=?,address=?,phone=?,code=?,identity_key=?,agent=? WHERE id=? AND (agent=? OR (agent='' AND ?=1)) RETURNING *",
+        ...values,
+        b.agent,
+        b.id,
+        b.agent,
+        Number(admin),
+      );
+      check(updated, "הלקוח לא נמצא אצל הסוכן", 404);
+      return updated;
     }
     if (path === "draft" || path === "send") {
       check(
@@ -210,6 +253,24 @@ async function handle(r, e) {
             i.qty <= 999999,
         ),
       );
+      check(
+        await first(
+          "SELECT 1 FROM customers WHERE id=? AND agent=?",
+          b.customer.id ?? null,
+          b.agent,
+        ),
+        "יש לבחור לקוח השייך לסוכן",
+        403,
+      );
+      check(
+        !(await first(
+          "SELECT 1 FROM drafts WHERE id=? AND agent<>?",
+          b.id,
+          b.agent,
+        )),
+        "טיוטה של סוכן אחר",
+        403,
+      );
       const data = JSON.stringify({
         customer: b.customer,
         items: b.items,
@@ -221,7 +282,7 @@ async function handle(r, e) {
       check(data.length < 400000, "ההזמנה גדולה מדי");
       if (path === "draft") {
         await stmt(
-          "INSERT INTO drafts SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM orders WHERE id=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated",
+          "INSERT INTO drafts SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM orders WHERE id=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated WHERE drafts.agent=excluded.agent",
           b.id,
           b.agent,
           data,
@@ -244,9 +305,14 @@ async function handle(r, e) {
           data,
           b.id,
         ),
-        stmt("DELETE FROM drafts WHERE id=?", b.id),
-        stmt("SELECT " + cols + " FROM orders WHERE id=?", b.id),
+        stmt("DELETE FROM drafts WHERE id=? AND agent=?", b.id, b.agent),
+        stmt(
+          "SELECT " + cols + " FROM orders WHERE id=? AND agent=?",
+          b.id,
+          b.agent,
+        ),
       ]);
+      check(res[2].results.length, "לא ניתן לשלוח הזמנה זו", 409);
       return res[2].results[0];
     }
     if (path === "chunk") {
@@ -269,15 +335,22 @@ async function handle(r, e) {
       return true;
     }
     if (path === "finish") {
-      check(uuid(b.id) && b.count > 0);
+      check(uuid(b.id) && b.count > 0 && agents.includes(b.agent));
       await stmt(
-        "UPDATE orders SET pdf=? WHERE num=? AND pdf IS NULL AND (SELECT CASE WHEN min(part)=0 AND max(part)=count(*)-1 THEN count(*) ELSE 0 END FROM chunks WHERE upload=?)=?",
+        "UPDATE orders SET pdf=? WHERE num=? AND agent=? AND pdf IS NULL AND (SELECT CASE WHEN min(part)=0 AND max(part)=count(*)-1 THEN count(*) ELSE 0 END FROM chunks WHERE upload=?)=?",
         b.id,
         b.num,
+        b.agent,
         b.id,
         b.count,
       ).run();
-      return !!(await first("SELECT pdf FROM orders WHERE num=?", b.num))?.pdf;
+      return !!(
+        await first(
+          "SELECT pdf FROM orders WHERE num=? AND agent=?",
+          b.num,
+          b.agent,
+        )
+      )?.pdf;
     }
     check(admin, "אין הרשאת ניהול", 403);
     if (path === "import") {
@@ -322,7 +395,7 @@ async function handle(r, e) {
           b.rows.every((row) => JSON.parse(row.data).test === test),
       );
       const fields = {
-        customers: "id,name,address,phone,code,identity_key",
+        customers: "id,name,address,phone,code,identity_key,agent",
         products: "sku,name,barcode,category,unit,pack",
         drafts: "id,agent,data,updated",
         orders: "num,id,agent,created,day,data,entered,canceled,pdf",
@@ -345,7 +418,9 @@ async function handle(r, e) {
               k === "bytes"
                 ? Uint8Array.from(row.hex.match(/../g), (x) => parseInt(x, 16))
                     .buffer
-                : row[k],
+                : k === "agent" && b.table === "customers"
+                  ? (row.agent ?? "")
+                  : row[k],
             ),
           ),
         ),

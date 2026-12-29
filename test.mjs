@@ -126,11 +126,43 @@ try {
       await readFile("/tmp/test.pdf"),
     ),
   );
-  const orders = ["ברק", "רועי", "רותי"].map((agent) => ({
-    ...data,
-    agent,
-    id: crypto.randomUUID(),
-  }));
+  const agents = ["ברק", "רועי", "רותי"];
+  for (const agent of agents) {
+    const found = await api(
+      "customers?" + new URLSearchParams({ agent, q: name }),
+    );
+    assert.equal(found.length, agent === "ברק" ? 1 : 0);
+    const history = await api(
+      "orders?" + new URLSearchParams({ agent, q: name }),
+    );
+    assert.equal(history.length, agent === "ברק" ? 1 : 0);
+  }
+  await assert.rejects(api("customer", { ...data.customer, agent: "רועי" }));
+  await assert.rejects(
+    api("draft", { ...data, id: crypto.randomUUID(), agent: "רועי" }),
+  );
+  const orders = await Promise.all(
+    agents.map(async (agent) => ({
+      ...data,
+      agent,
+      id: crypto.randomUUID(),
+      customer:
+        agent === "ברק"
+          ? data.customer
+          : await api("customer", { ...data.customer, id: undefined, agent }),
+    })),
+  );
+  assert.equal(new Set(orders.map((o) => o.customer.id)).size, 3);
+  for (const o of orders) {
+    const found = await api(
+      "customers?" + new URLSearchParams({ agent: o.agent, q: name }),
+    );
+    assert.deepEqual(
+      found.map((c) => c.id),
+      [o.customer.id],
+    );
+    await assert.rejects(api("customer", { ...o.customer, id: undefined }));
+  }
   const numbers = await Promise.all(
     [...orders, ...orders].map((o) => api("send", o).then((r) => r.num)),
   );
@@ -143,6 +175,11 @@ try {
   await act("customers");
   await act("history");
   await p.waitForSelector("details");
+  assert.equal(await p.locator('select[name="agent"]').count(), 0);
+  assert.equal(
+    await p.locator("#docs .item").filter({ hasText: "רותי ·" }).count(),
+    0,
+  );
   for (const a of ["csv", "xlsx"]) {
     const dl = p.waitForEvent("download");
     await act(a);

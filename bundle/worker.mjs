@@ -804,7 +804,7 @@ function setupPage(request) {
 var demo_default = "INSERT OR IGNORE INTO products VALUES\n('9030AB','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DE\u05D2\u05E9 \u05E6\u05DC\u05E2\u05D5\u05EA \u05E9\u05D7\u05D5\u05E8','','','\u05E7\u05E8\u05D8\u05D5\u05DF',''),\n('100090','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DB\u05E4\u05E4\u05D5\u05EA \u05E0\u05D9\u05D8\u05E8\u05D9\u05DC','','','\u05D1\u05D5\u05D3\u05D3',''),\n('3840AB','\u05E0\u05D9\u05E1\u05D9\u05D5\u05DF \xB7 \u05DB\u05D5\u05E1\u05D5\u05EA \u05E4\u05DC\u05E1\u05D8\u05D9\u05E7','','','\u05E7\u05E8\u05D8\u05D5\u05DF','');\n";
 
 // schema.sql
-var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT UNIQUE);\nCREATE UNIQUE INDEX IF NOT EXISTS customer_code ON customers(code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
+var schema_default = "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,name TEXT NOT NULL,address TEXT NOT NULL,phone TEXT NOT NULL,code TEXT,identity_key TEXT,agent TEXT NOT NULL DEFAULT '',UNIQUE(agent,identity_key));\nCREATE UNIQUE INDEX IF NOT EXISTS customer_agent_code ON customers(agent,code) WHERE code!='';\nCREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,barcode TEXT,category TEXT,unit TEXT,pack TEXT);\nCREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,agent TEXT,data TEXT,updated INTEGER);\nCREATE TABLE IF NOT EXISTS orders(num INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT,created INTEGER,day TEXT,data TEXT,entered INTEGER DEFAULT 0,canceled INTEGER DEFAULT 0,pdf TEXT);\nCREATE TABLE IF NOT EXISTS chunks(upload TEXT,part INTEGER,bytes BLOB,PRIMARY KEY(upload,part));\nCREATE TABLE IF NOT EXISTS audit(num INTEGER,actor TEXT,at INTEGER,action TEXT);\n";
 
 // worker.js
 var keys;
@@ -853,6 +853,10 @@ async function handle(r, e) {
   const first = (...a) => stmt(...a).first();
   const body = write && path !== "chunk" ? await r.json() : {};
   const b = body, now = Date.now(), offset = Math.max(0, Number(q.get("offset")) || 0), s = (q.get("q") || "").trim().toLowerCase();
+  const scope = q.get("agent") || "";
+  if (!write && ["customers", "orders", "pdf"].includes(path)) {
+    check(agents.includes(scope) || admin && !scope, "\u05D9\u05E9 \u05DC\u05D1\u05D7\u05D5\u05E8 \u05E1\u05D5\u05DB\u05DF", 403);
+  }
   if (!write) {
     switch (path) {
       case "info":
@@ -861,6 +865,28 @@ async function handle(r, e) {
         )) {
           const statements = (direct ? schema_default + "\n" + demo_default : schema_default).split(";").map((sql) => sql.trim()).filter(Boolean);
           await e.DB.batch(statements.map((sql) => stmt(sql)));
+        }
+        const migrated = () => first(
+          "SELECT 1 FROM pragma_table_info('customers') WHERE name='agent'"
+        );
+        if (!await migrated()) {
+          try {
+            await e.DB.batch([
+              stmt("ALTER TABLE customers RENAME TO customers_legacy"),
+              ...schema_default.split(";").slice(0, 2).map((sql) => stmt(sql.trim())),
+              stmt(`WITH links AS (
+                SELECT json_extract(data,'$.customer.id') AS cid,agent FROM drafts
+                UNION SELECT json_extract(data,'$.customer.id'),agent FROM orders
+              ), owners AS (
+                SELECT cid,min(agent) AS owner FROM links GROUP BY cid HAVING count(*)=1
+              )
+              INSERT INTO customers(id,name,address,phone,code,identity_key,agent)
+              SELECT c.id,c.name,c.address,c.phone,c.code,c.identity_key,coalesce(o.owner,'')
+              FROM customers_legacy c LEFT JOIN owners o ON c.id=o.cid`)
+            ]);
+          } catch (error) {
+            if (!await migrated()) throw error;
+          }
         }
         if (direct || local) {
           await stmt(
@@ -877,7 +903,9 @@ async function handle(r, e) {
         };
       case "customers":
         return all(
-          "SELECT * FROM customers WHERE instr(lower(name||' '||phone||' '||code),?) ORDER BY id DESC LIMIT 50 OFFSET ?",
+          "SELECT * FROM customers WHERE (?='' OR agent=?) AND instr(lower(name||' '||phone||' '||code),?) ORDER BY id DESC LIMIT 50 OFFSET ?",
+          scope,
+          scope,
           s,
           offset
         );
@@ -904,8 +932,10 @@ async function handle(r, e) {
         );
       case "pdf": {
         const rows = await all(
-          "SELECT bytes FROM chunks WHERE upload=(SELECT pdf FROM orders WHERE num=?) ORDER BY part",
-          q.get("num")
+          "SELECT bytes FROM chunks WHERE upload=(SELECT pdf FROM orders WHERE num=? AND (?='' OR agent=?)) ORDER BY part",
+          q.get("num"),
+          scope,
+          scope
         );
         check(rows.length, "\u05D8\u05E8\u05DD \u05E0\u05D5\u05E6\u05E8 \u05E7\u05D5\u05D1\u05E5", 404);
         const bytes = new Uint8Array(
@@ -944,14 +974,23 @@ async function handle(r, e) {
     if (path === "customer") {
       check(customer(b) && b.phone.replace(/\D/g, "").length >= 7);
       const values = [b.name, b.address, b.phone, b.code, identity(b)];
-      return b.id ? first(
-        "UPDATE customers SET name=?,address=?,phone=?,code=?,identity_key=? WHERE id=? RETURNING *",
+      check(agents.includes(b.agent), "\u05D9\u05E9 \u05DC\u05D1\u05D7\u05D5\u05E8 \u05E1\u05D5\u05DB\u05DF");
+      if (!b.id)
+        return first(
+          "INSERT INTO customers(name,address,phone,code,identity_key,agent) VALUES(?,?,?,?,?,?) RETURNING *",
+          ...values,
+          b.agent
+        );
+      const updated = await first(
+        "UPDATE customers SET name=?,address=?,phone=?,code=?,identity_key=?,agent=? WHERE id=? AND (agent=? OR (agent='' AND ?=1)) RETURNING *",
         ...values,
-        b.id
-      ) : first(
-        "INSERT INTO customers(name,address,phone,code,identity_key) VALUES(?,?,?,?,?) RETURNING *",
-        ...values
+        b.agent,
+        b.id,
+        b.agent,
+        Number(admin)
       );
+      check(updated, "\u05D4\u05DC\u05E7\u05D5\u05D7 \u05DC\u05D0 \u05E0\u05DE\u05E6\u05D0 \u05D0\u05E6\u05DC \u05D4\u05E1\u05D5\u05DB\u05DF", 404);
+      return updated;
     }
     if (path === "draft" || path === "send") {
       check(
@@ -961,6 +1000,24 @@ async function handle(r, e) {
         b.items.every(
           (i) => valid(i.name) && (valid(i.sku) || (direct || local) && i.sku === "" && i.name === sampleName) && ["\u05E7\u05E8\u05D8\u05D5\u05DF", "\u05D1\u05D5\u05D3\u05D3"].includes(i.unit) && Number.isSafeInteger(i.qty) && i.qty > 0 && i.qty <= 999999
         )
+      );
+      check(
+        await first(
+          "SELECT 1 FROM customers WHERE id=? AND agent=?",
+          b.customer.id ?? null,
+          b.agent
+        ),
+        "\u05D9\u05E9 \u05DC\u05D1\u05D7\u05D5\u05E8 \u05DC\u05E7\u05D5\u05D7 \u05D4\u05E9\u05D9\u05D9\u05DA \u05DC\u05E1\u05D5\u05DB\u05DF",
+        403
+      );
+      check(
+        !await first(
+          "SELECT 1 FROM drafts WHERE id=? AND agent<>?",
+          b.id,
+          b.agent
+        ),
+        "\u05D8\u05D9\u05D5\u05D8\u05D4 \u05E9\u05DC \u05E1\u05D5\u05DB\u05DF \u05D0\u05D7\u05E8",
+        403
       );
       const data = JSON.stringify({
         customer: b.customer,
@@ -973,7 +1030,7 @@ async function handle(r, e) {
       check(data.length < 4e5, "\u05D4\u05D4\u05D6\u05DE\u05E0\u05D4 \u05D2\u05D3\u05D5\u05DC\u05D4 \u05DE\u05D3\u05D9");
       if (path === "draft") {
         await stmt(
-          "INSERT INTO drafts SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM orders WHERE id=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated",
+          "INSERT INTO drafts SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM orders WHERE id=?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated WHERE drafts.agent=excluded.agent",
           b.id,
           b.agent,
           data,
@@ -996,9 +1053,14 @@ async function handle(r, e) {
           data,
           b.id
         ),
-        stmt("DELETE FROM drafts WHERE id=?", b.id),
-        stmt("SELECT " + cols + " FROM orders WHERE id=?", b.id)
+        stmt("DELETE FROM drafts WHERE id=? AND agent=?", b.id, b.agent),
+        stmt(
+          "SELECT " + cols + " FROM orders WHERE id=? AND agent=?",
+          b.id,
+          b.agent
+        )
       ]);
+      check(res[2].results.length, "\u05DC\u05D0 \u05E0\u05D9\u05EA\u05DF \u05DC\u05E9\u05DC\u05D5\u05D7 \u05D4\u05D6\u05DE\u05E0\u05D4 \u05D6\u05D5", 409);
       return res[2].results[0];
     }
     if (path === "chunk") {
@@ -1016,15 +1078,20 @@ async function handle(r, e) {
       return true;
     }
     if (path === "finish") {
-      check(uuid(b.id) && b.count > 0);
+      check(uuid(b.id) && b.count > 0 && agents.includes(b.agent));
       await stmt(
-        "UPDATE orders SET pdf=? WHERE num=? AND pdf IS NULL AND (SELECT CASE WHEN min(part)=0 AND max(part)=count(*)-1 THEN count(*) ELSE 0 END FROM chunks WHERE upload=?)=?",
+        "UPDATE orders SET pdf=? WHERE num=? AND agent=? AND pdf IS NULL AND (SELECT CASE WHEN min(part)=0 AND max(part)=count(*)-1 THEN count(*) ELSE 0 END FROM chunks WHERE upload=?)=?",
         b.id,
         b.num,
+        b.agent,
         b.id,
         b.count
       ).run();
-      return !!(await first("SELECT pdf FROM orders WHERE num=?", b.num))?.pdf;
+      return !!(await first(
+        "SELECT pdf FROM orders WHERE num=? AND agent=?",
+        b.num,
+        b.agent
+      ))?.pdf;
     }
     check(admin, "\u05D0\u05D9\u05DF \u05D4\u05E8\u05E9\u05D0\u05EA \u05E0\u05D9\u05D4\u05D5\u05DC", 403);
     if (path === "import") {
@@ -1068,7 +1135,7 @@ async function handle(r, e) {
         b.table !== "orders" || b.rows.every((row) => JSON.parse(row.data).test === test)
       );
       const fields = {
-        customers: "id,name,address,phone,code,identity_key",
+        customers: "id,name,address,phone,code,identity_key,agent",
         products: "sku,name,barcode,category,unit,pack",
         drafts: "id,agent,data,updated",
         orders: "num,id,agent,created,day,data,entered,canceled,pdf",
@@ -1082,7 +1149,7 @@ async function handle(r, e) {
           (row) => stmt(
             "INSERT OR IGNORE INTO " + b.table + " (" + fields[b.table] + ") VALUES(" + names.map(() => "?").join(",") + ")",
             ...names.map(
-              (k) => k === "bytes" ? Uint8Array.from(row.hex.match(/../g), (x) => parseInt(x, 16)).buffer : row[k]
+              (k) => k === "bytes" ? Uint8Array.from(row.hex.match(/../g), (x) => parseInt(x, 16)).buffer : k === "agent" && b.table === "customers" ? row.agent ?? "" : row[k]
             )
           )
         )

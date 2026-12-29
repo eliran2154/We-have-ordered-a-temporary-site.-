@@ -78,6 +78,10 @@ function page(name, html) {
   scrollTo(0, 0);
 }
 function home() {
+  list = [];
+  docs = [];
+  drafts = [];
+  filters = {};
   agent = null;
   order = null;
   page(
@@ -138,7 +142,11 @@ async function lookup(more = false) {
   const rows = await api(
     (prod ? "products" : "customers") +
       "?" +
-      new URLSearchParams({ q: term, offset: more ? list.length : 0 }),
+      new URLSearchParams({
+        agent: screen === "clients" || prod ? "" : agent,
+        q: term,
+        offset: more ? list.length : 0,
+      }),
   );
   if (id !== searchId) return;
   list = more ? list.concat(rows) : rows;
@@ -146,7 +154,7 @@ async function lookup(more = false) {
     list
       .map(
         (p, i) =>
-          `<div class="row item" data-index="${i}"><div class="title">${prod ? productInfo(p) : customerInfo(p)}</div>${prod ? (screen === "edit" ? controls(p, i, true) : btn("product", "עריכה", "", i)) : (screen === "clients" ? "" : btn("choose", "בחירה", "dark", i)) + btn("customer", "עריכה", "", i)}</div>`,
+          `<div class="row item" data-index="${i}"><div class="title">${prod ? productInfo(p) : customerInfo(p)}${screen === "clients" ? esc(p.agent || "ללא שיוך") : ""}</div>${prod ? (screen === "edit" ? controls(p, i, true) : btn("product", "עריכה", "", i)) : (screen === "clients" ? "" : btn("choose", "בחירה", "dark", i)) + btn("customer", "עריכה", "", i)}</div>`,
       )
       .join("") + (rows.length === 50 ? btn("more", "עוד תוצאות") : "") ||
     '<p class="spaced muted">לא נמצאו תוצאות</p>';
@@ -177,20 +185,27 @@ function form(p = {}, prod = false) {
           ([k, t]) =>
             `<label>${t}<input name="${k}" value="${esc(p[k])}" ${k === "sku" ? "readonly" : ""} ${["name", "address", "phone"].includes(k) ? "required" : ""}></label>`,
         )
-        .join("")}</div><button class="primary spaced">שמירה</button></form>`,
+        .join(
+          "",
+        )}${backTo === "clients" && !p.agent ? `<label>סוכן<select name="agent" required><option value="">בחירת סוכן</option>${opts(agents)}</select></label>` : ""}</div><button class="primary spaced">שמירה</button></form>`,
   );
   $("form").onsubmit = async (ev) => {
     ev.preventDefault();
     const el = ev.currentTarget,
-      save = el.querySelector("button"),
+      submitButton = el.querySelector("button"),
       data = Object.fromEntries(new FormData(el));
-    save.disabled = true;
+    submitButton.disabled = true;
     try {
       if (prod) {
         await api("import", [data]);
         return catalog();
       }
-      const c = await api("customer", { ...data, id: p.id });
+      const c = await api("customer", {
+        ...data,
+        id: p.id,
+        agent: backTo === "clients" ? p.agent || data.agent : agent,
+      });
+      if (!el.isConnected) return;
       if (backTo === "clients") return clients();
       if (!p.id) return choose(c);
       if (order?.customer.id === p.id) {
@@ -201,7 +216,7 @@ function form(p = {}, prod = false) {
     } catch (e) {
       fail(e);
     } finally {
-      save.disabled = false;
+      submitButton.disabled = false;
     }
   };
 }
@@ -310,7 +325,9 @@ async function pdf(d, print = false) {
   const data = JSON.parse(d.data);
   let blob;
   if (d.ready) {
-    blob = await api("pdf?num=" + d.num);
+    blob = await api(
+      "pdf?num=" + d.num + "&agent=" + encodeURIComponent(d.agent),
+    );
     if (print) {
       await library("pdf-lib", "PDFLib");
       const archive = await PDFLib.PDFDocument.load(await blob.arrayBuffer()),
@@ -337,6 +354,7 @@ async function pdf(d, print = false) {
       d.ready = await api("finish", {
         id,
         num: d.num,
+        agent: d.agent,
         count: Math.ceil(bytes.length / size),
       });
       if (!d.ready) throw Error("הקובץ לא נשמר, נסו שוב");
@@ -508,7 +526,7 @@ function history() {
   page(
     "history",
     heading("היסטוריית הזמנות", fromAdmin ? "admin" : "customers") +
-      `<section class="panel"><form class="row"><input name="q" placeholder="שם לקוח או מספר תעודה"><input type="date" name="day"><select name="agent"><option value="">כל הסוכנים</option>${opts(agents)}</select><select name="entered"><option value="">כל התעודות</option><option value="0">טרם הוזנו</option><option value="1">הוזנו לריווחית</option></select><button class="dark">חיפוש</button></form><div class="row spaced">${btn("xlsx", "ייצוא Excel")}${btn("csv", "ייצוא CSV")}</div><div id="docs"></div></section>`,
+      `<section class="panel"><form class="row"><input name="q" placeholder="שם לקוח או מספר תעודה"><input type="date" name="day">${fromAdmin ? `<select name="agent"><option value="">כל הסוכנים</option>${opts(agents)}</select>` : ""}<select name="entered"><option value="">כל התעודות</option><option value="0">טרם הוזנו</option><option value="1">הוזנו לריווחית</option></select><button class="dark">חיפוש</button></form><div class="row spaced">${btn("xlsx", "ייצוא Excel")}${btn("csv", "ייצוא CSV")}</div><div id="docs"></div></section>`,
   );
   $("form").onsubmit = (e) => {
     e.preventDefault();
@@ -518,7 +536,14 @@ function history() {
   return loadDocs();
 }
 const getDocs = (offset) =>
-  api("orders?" + new URLSearchParams({ ...filters, offset }));
+  api(
+    "orders?" +
+      new URLSearchParams({
+        ...filters,
+        agent: fromAdmin ? filters.agent || "" : agent,
+        offset,
+      }),
+  );
 const when = (d) =>
   new Date(d.created).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" });
 async function loadDocs(more = false) {
